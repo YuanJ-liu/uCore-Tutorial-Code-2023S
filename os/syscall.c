@@ -5,6 +5,7 @@
 #include "syscall_ids.h"
 #include "timer.h"
 #include "trap.h"
+#include "stat.h"
 
 uint64 console_write(uint64 va, uint64 len)
 {
@@ -180,20 +181,100 @@ uint64 sys_close(int fd)
 int sys_fstat(int fd, uint64 stat)
 {
 	//TODO: your job is to complete the syscall
-	return -1;
+	struct stat st = {0};
+	struct proc *p = curr_proc();
+
+	if(fd < 0 || fd >= FD_BUFFER_SIZE)
+		return -1;
+	
+	struct file *f = p->files[fd];
+	if(f == NULL || f->type != FD_INODE || f->ip == NULL)
+		return -1;
+
+	st.dev = 0;
+	st.ino = p->files[fd]->ip->inum;
+	st.nlink = p->files[fd]->ip->nlink;
+	switch(p->files[fd]->ip->type){
+	case T_DIR:
+		st.mode = 0x040000;
+		break;
+	case T_FILE:
+		st.mode = 0x100000;
+		break;
+	}
+	return copyout(p->pagetable, stat, (char *)&st, sizeof(st));
 }
 
 int sys_linkat(int olddirfd, uint64 oldpath, int newdirfd, uint64 newpath,
 	       uint64 flags)
 {
 	//TODO: your job is to complete the syscall
-	return -1;
+	struct proc *p = curr_proc();
+	char old_name[MAXPATH];
+	char new_name[MAXPATH];
+	int len1 = copyinstr(p->pagetable, old_name, oldpath, sizeof(old_name));
+	int len2 = copyinstr(p->pagetable, new_name, newpath, sizeof(new_name));
+
+	if (len1 < 0 || len1 >= sizeof(old_name))
+    return -1;
+	if (len2 < 0 || len2 >= sizeof(new_name))
+    return -1;
+
+	int ret = -1;
+	struct inode *dp = root_dir();
+	struct inode *ip = dirlookup(dp, old_name, 0);
+
+	if(ip == NULL) 
+		goto out;
+	ivalid(ip);
+
+	if(dirlink(dp, new_name, ip->inum) != 0)
+		goto out;
+	ip->nlink++;
+	iupdate(ip);
+
+	ret = 0;
+
+	out:
+	if(ip != NULL)
+		iput(ip);
+	iput(dp);
+	return ret;
 }
 
 int sys_unlinkat(int dirfd, uint64 name, uint64 flags)
 {
-	//TODO: your job is to complete the syscall
-	return -1;
+	struct proc *p = curr_proc();
+	char path[MAXPATH];
+	int len = copyinstr(p->pagetable, path, name, sizeof(path));
+	if (len < 0 || len >= sizeof(path)) 
+		return -1;
+
+	int ret = -1;
+	uint poff;
+	struct dirent de ={0};
+	struct inode *ip;
+	struct inode *dp = root_dir();
+
+	ip = dirlookup(dp, path, &poff);
+	if(ip == NULL) 
+		goto out; 
+	ivalid(ip);
+
+
+	if(writei(dp, 0, (uint64)&de, poff, sizeof(de)) != sizeof(de))
+		goto out;
+
+	ip->nlink--;
+	iupdate(ip);
+	ret = 0;
+
+	out:
+	if(ip != NULL){
+		iput(ip);
+	}
+	iput(dp);
+	return ret;
 }
 
 uint64 sys_sbrk(int n)
