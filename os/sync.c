@@ -22,8 +22,16 @@ struct mutex *mutex_create(int blocking)
 
 void mutex_lock(struct mutex *m)
 {
+	struct proc *p = curr_proc();
+	struct resource_state *state = &p->mutex_state;
+	int mutex_id = m - p->mutex_pool;
+	int tid = curr_thread()->tid;
+
 	if (!m->locked) {
 		m->locked = 1;
+		state->available[mutex_id] = 0;
+		state->allocation[tid][mutex_id] = 1;
+		state->request[tid][mutex_id] = 0;
 		debugf("lock a free mutex");
 		return;
 	}
@@ -33,6 +41,11 @@ void mutex_lock(struct mutex *m)
 		while (m->locked) {
 			yield();
 		}
+		m->locked = 1;
+
+		state->available[mutex_id] = 0;
+		state->allocation[tid][mutex_id] = 1;
+		state->request[tid][mutex_id] = 0;
 		debugf("lock spin mutex after some trials");
 		return;
 	}
@@ -41,28 +54,42 @@ void mutex_lock(struct mutex *m)
 	push_queue(&m->wait_queue, task_to_id(t));
 	// don't forget to change thread state to SLEEPING
 	t->state = SLEEPING;
+	state->request[tid][mutex_id] = 1;
 	debugf("block to wait for mutex");
 	sched();
+
 	debugf("blocking mutex passed to me");
 	// here lock is released (with locked = 1) and passed to me, so just do nothing
 }
 
 void mutex_unlock(struct mutex *m)
 {
+	struct proc *p = curr_proc();
+	struct resource_state *state = &p->mutex_state;
+	int mutex_id = m - p->mutex_pool;
+	int tid = curr_thread()->tid;
+
+	state->allocation[tid][mutex_id] = 0;
 	if (m->blocking) {
 		struct thread *t = id_to_task(pop_queue(&m->wait_queue));
 		if (t == NULL) {
 			// Without waiting thread, just release the lock
 			m->locked = 0;
+			state->available[mutex_id] = 1;
 			debugf("blocking mutex released");
 		} else {
 			// Or we should give lock to next thread
+
+			state->request[t->tid][mutex_id] = 0;
+    		state->allocation[t->tid][mutex_id] = 1;
+
 			t->state = RUNNABLE;
 			add_task(t);
 			debugf("blocking mutex passed to thread %d", t->tid);
 		}
 	} else {
 		m->locked = 0;
+		state->available[mutex_id] = 1;
 		debugf("spin mutex unlocked");
 	}
 }

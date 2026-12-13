@@ -46,6 +46,12 @@ struct thread {
 
 enum procstate { P_UNUSED, P_USED, ZOMBIE };
 
+struct resource_state {
+    int available[LOCK_POOL_SIZE];
+    int allocation[NTHREAD][LOCK_POOL_SIZE];
+    int request[NTHREAD][LOCK_POOL_SIZE];
+};
+
 // Per-process state
 struct proc {
 	enum procstate state; // Process state
@@ -63,6 +69,10 @@ struct proc {
 	struct mutex mutex_pool[LOCK_POOL_SIZE];
 	struct semaphore semaphore_pool[LOCK_POOL_SIZE];
 	struct condvar condvar_pool[LOCK_POOL_SIZE];
+
+	int detect_enabled;
+	struct resource_state mutex_state;
+	struct resource_state sem_state;
 	// LAB5: (1) Define your variables for deadlock detect here.
 	//			 You may need a flag to record if detection enabled,
 	//       and some arrays for detection algorithm.

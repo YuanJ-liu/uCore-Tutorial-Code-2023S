@@ -143,6 +143,11 @@ found:
 	p->next_semaphore_id = 0;
 	p->next_condvar_id = 0;
 	// LAB5: (1) you may initialize your new proc variables here
+	p->detect_enabled = 0;
+
+	memset(&p->mutex_state, 0, sizeof(struct resource_state));
+	memset(&p->sem_state, 0, sizeof(struct resource_state));
+
 	return p;
 }
 

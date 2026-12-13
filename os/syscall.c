@@ -241,6 +241,45 @@ int sys_waittid(int tid)
 	return t->exit_code;
 }
 
+int deadlock_detect(const struct resource_state *state){
+	// to do 
+	int work[LOCK_POOL_SIZE];
+    int finish[NTHREAD] = {0};
+
+	for(int i = 0; i < LOCK_POOL_SIZE; i++ ){
+		work[i] = state -> available[i];
+	}
+
+	for(int turn = 0; turn < NTHREAD; turn++){
+		int find = 0;
+		for(int tid = 0; tid < NTHREAD; tid++){
+			if(finish[tid] == 1)
+				continue;
+			int tag = 1;
+			for(int i = 0 ;i < LOCK_POOL_SIZE; i++){
+				if(work[i] < state->request[tid][i]){
+					tag = 0;
+					break;
+				}
+			}
+			if(tag){
+				find = 1;
+				finish[tid] = 1;
+				for (int i = 0; i < LOCK_POOL_SIZE; i++) {
+    				work[i] += state->allocation[tid][i];
+				}
+			}
+		}
+		if(!find)
+			break;
+	}
+
+	for(int i = 0; i < NTHREAD; i++){
+		if(finish[i] == 0)
+			return -1;
+	}
+	return 0;
+}
 /*
 *	LAB5: (3) In the TA's reference implementation, here defines funtion
 *					int deadlock_detect(const int available[LOCK_POOL_SIZE],
@@ -259,6 +298,7 @@ int sys_mutex_create(int blocking)
 	}
 	// LAB5: (4-1) You may want to maintain some variables for detect here
 	int mutex_id = m - curr_proc()->mutex_pool;
+	curr_proc()->mutex_state.available[mutex_id] = 1;
 	debugf("create mutex %d", mutex_id);
 	return mutex_id;
 }
@@ -269,6 +309,17 @@ int sys_mutex_lock(int mutex_id)
 		errorf("Unexpected mutex id %d", mutex_id);
 		return -1;
 	}
+
+	struct proc *p = curr_proc();
+	struct resource_state *state = &p->mutex_state;
+	int tid = curr_thread()->tid;
+	state->request[tid][mutex_id] = 1;
+
+	if (p->detect_enabled && deadlock_detect(state) == -1) {
+    	state->request[tid][mutex_id] = 0;
+    	return -0xDEAD;
+	}
+
 	// LAB5: (4-1) You may want to maintain some variables for detect
 	//       or call your detect algorithm here
 	mutex_lock(&curr_proc()->mutex_pool[mutex_id]);
@@ -295,6 +346,7 @@ int sys_semaphore_create(int res_count)
 	}
 	// LAB5: (4-2) You may want to maintain some variables for detect here
 	int sem_id = s - curr_proc()->semaphore_pool;
+	curr_proc()->sem_state.available[sem_id] = res_count;
 	debugf("create semaphore %d", sem_id);
 	return sem_id;
 }
@@ -318,6 +370,17 @@ int sys_semaphore_down(int semaphore_id)
 		errorf("Unexpected semaphore id %d", semaphore_id);
 		return -1;
 	}
+
+	struct proc *p = curr_proc();
+	struct resource_state *state = &p->sem_state;
+	int tid = curr_thread()->tid;
+	state->request[tid][semaphore_id] = 1;
+
+	if (p->detect_enabled && deadlock_detect(state) == -1) {
+    	state->request[tid][semaphore_id] = 0;
+    	return -0xDEAD;
+	}
+
 	// LAB5: (4-2) You may want to maintain some variables for detect
 	//       or call your detect algorithm here
 	semaphore_down(&curr_proc()->semaphore_pool[semaphore_id]);
@@ -359,6 +422,16 @@ int sys_condvar_wait(int cond_id, int mutex_id)
 	cond_wait(&curr_proc()->condvar_pool[cond_id],
 		  &curr_proc()->mutex_pool[mutex_id]);
 	return 0;
+}
+
+int sys_enable_deadlock_detect(int is_enable){
+	struct proc *p = curr_proc();
+	if(is_enable == 1 || is_enable == 0)
+	{
+		p->detect_enabled = is_enable;
+		return 0;
+	}
+	return -1;
 }
 
 // LAB5: (2) you may need to define function enable_deadlock_detect here
@@ -453,6 +526,9 @@ void syscall()
 		break;
 	case SYS_condvar_wait:
 		ret = sys_condvar_wait(args[0], args[1]);
+		break;
+	case SYS_enable_deadlock_detect:
+		ret = sys_enable_deadlock_detect((int)args[0]);
 		break;
 	// LAB5: (2) you may need to add case SYS_enable_deadlock_detect here
 	default:
