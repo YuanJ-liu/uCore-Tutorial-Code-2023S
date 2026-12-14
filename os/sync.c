@@ -110,6 +110,15 @@ struct semaphore *semaphore_create(int count)
 void semaphore_up(struct semaphore *s)
 {
 	s->count++;
+	struct proc *p = curr_proc();
+	struct resource_state *state = &p->sem_state;
+	int sem_id = s - p->semaphore_pool;
+	int tid = curr_thread()->tid;
+
+	if (state->allocation[tid][sem_id] > 0) {
+		state->allocation[tid][sem_id]--;
+	}
+
 	if (s->count <= 0) {
 		// count <= 0 after up means wait queue not empty
 		struct thread *t = id_to_task(pop_queue(&s->wait_queue));
@@ -117,8 +126,14 @@ void semaphore_up(struct semaphore *s)
 			panic("count <= 0 after up but wait queue is empty?");
 		}
 		t->state = RUNNABLE;
+		state->allocation[t->tid][sem_id]++;
+		state->request[t->tid][sem_id] = 0;
+
 		add_task(t);
 		debugf("semaphore up and notify another task");
+	}
+	else{
+		state->available[sem_id]++;
 	}
 	debugf("semaphore up from %d to %d", s->count - 1, s->count);
 }
@@ -126,6 +141,11 @@ void semaphore_up(struct semaphore *s)
 void semaphore_down(struct semaphore *s)
 {
 	s->count--;
+	struct proc *p = curr_proc();
+	struct resource_state *state = &p->sem_state;
+	int sem_id = s - p->semaphore_pool;
+	int tid = curr_thread()->tid;
+
 	if (s->count < 0) {
 		// s->count < 0 means need to wait (state=SLEEPING)
 		struct thread *t = curr_thread();
@@ -134,6 +154,11 @@ void semaphore_down(struct semaphore *s)
 		debugf("semaphore down to %d and wait...", s->count);
 		sched();
 		debugf("semaphore up to %d and wake up", s->count);
+	}
+	else{
+		state->allocation[tid][sem_id]++;
+		state->request[tid][sem_id] = 0;
+		state->available[sem_id]--;
 	}
 	debugf("finish semaphore_down with count = %d", s->count);
 }
